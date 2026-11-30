@@ -196,13 +196,72 @@
             return code === 'default' ? base : `${base}?${CLASS_PARAM}=${code}`;
         };
 
+        const teacherWelcomeUrl = window.location.origin + window.location.pathname + '?view=teachers';
+
+        function useCreateClass(onError) {
+            const [creatingClass, setCreatingClass] = React.useState(false);
+            const pending = React.useRef(false);
+            async function handleCreateNewClass() {
+                if (pending.current) return;
+                pending.current = true;
+                setCreatingClass(true);
+                try {
+                    const code = generateClassCode();
+                    const { error } = await supabaseClient.from('classroom_state').insert({ code });
+                    if (error) throw error;
+                    const url = new URL(buildClassUrl(code));
+                    url.searchParams.set('new', '1');
+                    window.location.assign(url);
+                } catch {
+                    pending.current = false;
+                    setCreatingClass(false);
+                    onError('새 학급을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
+                }
+            }
+            return { creatingClass, handleCreateNewClass };
+        }
+
+        function TeacherWelcome() {
+            const [error, setError] = React.useState('');
+            const { creatingClass, handleCreateNewClass } = useCreateClass(setError);
+            const [stamps, setStamps] = React.useState([false, true, false]);
+            return (
+                <main className="max-w-xl mx-auto px-5 py-10 sm:py-16">
+                    <h1 className="text-3xl font-black text-slate-800">우리 반 1인 1역 도장판</h1>
+                    <p className="mt-3 text-slate-600">맡은 역할을 마친 학생이 자기 번호에 도장을 찍어요.</p>
+                    <section className="mt-8 bg-white border rounded-3xl p-5 shadow-sm">
+                        <h2 className="text-lg font-bold">도장 찍어 보기</h2>
+                        <p className="my-3 text-sm text-slate-600">예시 학생 카드를 눌러 보세요. 한 번 더 누르면 도장을 지울 수 있어요.</p>
+                        <div className="grid grid-cols-3 gap-2">
+                            {DEFAULT_ROLES.slice(0, 3).map((role, index) => (
+                                <button key={role.id} aria-pressed={stamps[index]}
+                                    onClick={() => setStamps(previous => previous.map((value, i) => i === index ? !value : value))}
+                                    className={'rounded-xl border p-2 py-4 text-sm ' + (stamps[index] ? 'bg-emerald-50 border-emerald-400' : 'bg-slate-50 border-slate-200')}>
+                                    <strong>{index + 1}번 학생</strong>
+                                    <span className="block my-2 text-xs">{role.title}</span>
+                                    <span>{stamps[index] ? '💮 도장 찍음' : '도장 찍기'}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+                    <button onClick={handleCreateNewClass} disabled={creatingClass}
+                        className="w-full mt-5 py-4 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold disabled:opacity-60">
+                        {creatingClass ? '만드는 중…' : '＋ 우리 반 도장판 만들기'}
+                    </button>
+                    {error && <p role="alert" className="mt-3 text-rose-700">{error}</p>}
+                    <p className="mt-3 text-center text-sm text-slate-600">새 도장판을 만들면 우리 반 전용 주소가 생겨요.</p>
+                    <a href="privacy.html" className="block mt-8 text-center text-xs underline">개인정보처리방침</a>
+                </main>
+            );
+        }
+
         function App() {
             const [mode, setMode] = React.useState('student'); // 'student' | 'teacher'
             const [loggedInStudentId, setLoggedInStudentId] = React.useState(null);
             
             // URL의 ?class=코드로 학급을 구분합니다. 페이지가 떠 있는 동안은 바뀌지 않습니다.
             const classCode = React.useState(getClassCodeFromUrl)[0];
-            const [creatingClass, setCreatingClass] = React.useState(false);
+            const { creatingClass, handleCreateNewClass } = useCreateClass(showAlert);
             const [showNewClassModal, setShowNewClassModal] = React.useState(false);
 
             // 이 학급의 모든 데이터는 Supabase(classroom_state 테이블, code 컬럼으로 학급 구분)가 원본입니다.
@@ -346,31 +405,14 @@
                 return () => clearTimeout(timer);
             }, [teacherPin, hideTeacherBtn, studentPins, roles, students, records, loadStatus]);
 
-            const handleCreateNewClass = async () => {
-                if (creatingClass) return;
-                setCreatingClass(true);
-                const newCode = generateClassCode();
-                const { error } = await supabaseClient
-                    .from('classroom_state')
-                    .insert({ code: newCode });
-                if (error) {
-                    showAlert('새 학급 생성에 실패했습니다. 잠시 후 다시 시도해주세요.');
-                    setCreatingClass(false);
-                    return;
-                }
-                const url = new URL(buildClassUrl(newCode));
-                url.searchParams.set('new', '1');
-                window.location.href = url.toString();
-            };
-
             const showToast = (msg) => {
                 setToastMessage(msg);
                 setTimeout(() => setToastMessage(''), 3000);
             };
 
-            const showAlert = (msg) => {
+            function showAlert(msg) {
                 setAlertModal({ show: true, message: msg });
-            };
+            }
 
             const handleCheckIn = (sId, targetStatus, targetDate = currentDate, checkedItems = null) => {
                 setRecords(prev => {
@@ -518,6 +560,10 @@
                             )}
                         </div>
                     </header>
+
+                    <div className="mb-4 text-right">
+                        <a href={teacherWelcomeUrl} className="inline-block rounded-xl border border-emerald-200 bg-white px-4 py-2 text-sm font-bold text-emerald-800">＋ 우리 반 도장판 만들기</a>
+                    </div>
 
                     {/* Toast Notification */}
                     {toastMessage && (
@@ -697,10 +743,6 @@
                         <button onClick={() => setShowPrivacyModal(true)} className="underline hover:text-slate-600">개인정보처리방침</button>
                         <span className="mx-2">·</span>
                         <a href="privacy.html" className="underline hover:text-slate-600">새 창에서 보기</a>
-                        <span className="mx-2">·</span>
-                        <button onClick={handleCreateNewClass} disabled={creatingClass} className="underline hover:text-slate-600 disabled:opacity-60">
-                            {creatingClass ? '만드는 중...' : '다른 선생님이신가요? 내 학급 새로 만들기'}
-                        </button>
                     </footer>
                 </div>
             );
@@ -1770,6 +1812,19 @@
                     {/* Tab 5: Share Links */}
                     {activeTab === 'share' && (
                         <div className="space-y-6">
+                            <div className="rounded-2xl border bg-white p-4">
+                                <h3 className="font-bold">다른 선생님에게 앱 공유하기</h3>
+                                <p className="my-2 text-sm">예시 도장을 찍어 보고 새 학급을 만들 수 있는 주소예요.</p>
+                                <a href={teacherWelcomeUrl} className="block break-all text-sm text-emerald-800 underline">{teacherWelcomeUrl}</a>
+                                <button onClick={async () => {
+                                    try {
+                                        await navigator.clipboard.writeText(teacherWelcomeUrl);
+                                        showToast('선생님용 소개 링크를 복사했습니다.');
+                                    } catch {
+                                        showAlert('위의 선생님용 소개 주소를 직접 복사해 주세요.');
+                                    }
+                                }} className="mt-3 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">선생님용 소개 링크 복사</button>
+                            </div>
                             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-emerald-900">
                                 <h3 className="font-bold text-xs sm:text-sm mb-1">🔗 학급 학생 접속 공통 링크 복사</h3>
                                 <p className="text-xs text-emerald-700 leading-relaxed mb-4">
@@ -1824,7 +1879,8 @@
         }
 
         const root = ReactDOM.createRoot(document.getElementById('root'));
-        root.render(<App />);
+        const params = new URLSearchParams(window.location.search);
+        root.render(params.get('view') === 'teachers' && !params.has(CLASS_PARAM) ? <TeacherWelcome /> : <App />);
     </script>
 </body>
 </html>
