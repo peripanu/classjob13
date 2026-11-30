@@ -221,6 +221,28 @@
             return { creatingClass, handleCreateNewClass };
         }
 
+        function TeacherGuide() {
+            return (
+                <details className="mb-5 rounded-2xl border border-emerald-200 bg-white text-slate-700">
+                    <summary className="cursor-pointer rounded-2xl px-4 py-3 font-bold text-emerald-800">
+                        도장판 사용 가이드
+                    </summary>
+                    <ol className="list-decimal space-y-4 border-t border-emerald-100 py-4 pl-10 pr-4 text-sm leading-relaxed marker:font-bold">
+                        <li><strong>우리 반 도장판 만들기</strong><br />
+                            선생님용 첫 화면에서 ‘우리 반 도장판 만들기’를 눌러요. 새 도장판이 열리면 ‘교사 관리 모드’에서 교사 비밀번호(8자 이상)를 먼저 설정해요.</li>
+                        <li><strong>역할 정하고 학생에게 배정하기</strong><br />
+                            ‘역할 항목 설정’에서 우리 반 역할과 할 일을 정해요. ‘학생 번호 &amp; 역할 배정’에서 각 번호에 맡길 역할을 선택해요. 한 학생이 여러 역할을 맡을 수도 있어요.</li>
+                        <li><strong>학생에게 우리 반 주소 보내기</strong><br />
+                            ‘학급 공유 링크’에서 ‘학급 공통 접속 링크 복사하기’를 눌러 학생들에게 보내요. 동료 선생님께 앱을 소개할 때는 같은 메뉴에서 ‘선생님용 소개 링크 복사’를 눌러요.</li>
+                        <li><strong>학생이 도장 찍기</strong><br />
+                            학생은 우리 반 링크에서 자기 번호를 선택하고 처음 한 번 비밀번호를 정해요. 맡은 일을 마치면 자신의 도장판에서 수행한 항목을 확인하고 완료 도장을 찍어요.</li>
+                        <li><strong>수행 기록 확인하기</strong><br />
+                            교사 관리 모드의 ‘오늘의 점검’에서 학생별 수행 여부를 확인해요. 한 주의 기록을 모아 보려면 ‘주간 점검표’를 열어요.</li>
+                    </ol>
+                </details>
+            );
+        }
+
         function TeacherWelcome() {
             const [error, setError] = React.useState('');
             const { creatingClass, handleCreateNewClass } = useCreateClass(setError);
@@ -234,6 +256,7 @@
                     </button>
                     {error && <p role="alert" className="mt-3 text-rose-700">{error}</p>}
                     <p className="mt-3 text-center text-sm text-slate-600">새 도장판을 만들면 우리 반 전용 주소가 생겨요.</p>
+                    <div className="mt-6"><TeacherGuide /></div>
                     <a href="privacy.html" className="block mt-8 text-center text-xs underline">개인정보처리방침</a>
                 </main>
             );
@@ -1406,6 +1429,7 @@
 
             return (
                 <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-100">
+                    <TeacherGuide />
                     {/* Navigation Tabs */}
                     <div className="flex flex-wrap border-b border-slate-100 mb-6 gap-2 sm:gap-4">
                         <button
