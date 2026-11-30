@@ -108,14 +108,32 @@
             };
         };
 
-        // records[date][studentId]는 예전엔 true/undefined뿐이었고, 이제는
-        // { done, checkedItems }로 어떤 세부 항목을 수행했는지도 담을 수 있습니다.
-        const getRecordEntry = (records, date, studentId) => {
-            const raw = records[date] && records[date][studentId];
-            if (!raw) return { done: false, checkedItems: null };
-            if (raw === true) return { done: true, checkedItems: null };
-            return { done: !!raw.done, checkedItems: raw.checkedItems || [] };
-        };
+        function getRecordEntry(records, date, student, roles) {
+            const raw = records[date]?.[student?.id];
+            const savedList = Array.isArray(raw?.checklist);
+            const checklist = savedList ? raw.checklist : getCombinedRole(student, roles).checklist;
+            const legacyItems = Array.isArray(raw?.checkedItems) ? raw.checkedItems : null;
+            // 이전 기록은 당시 전체 목록이 없습니다. 과거 날짜의 분모를 현재 역할로 추정하지 않습니다.
+            const legacy = !!raw && !savedList && (raw === true || !legacyItems ||
+                date !== getTodayStr() || legacyItems.some(item => !checklist.includes(item)));
+            let checked = [];
+            if (savedList) {
+                checked = checklist.map((_, i) => i).filter(i => raw.checkedIndices?.includes(i));
+            } else if (legacyItems && !legacy) {
+                const remaining = [...legacyItems];
+                checklist.forEach((item, i) => {
+                    const match = remaining.indexOf(item);
+                    if (match >= 0) { checked.push(i); remaining.splice(match, 1); }
+                });
+            }
+            const done = (legacy || !checklist.length) ? raw === true || !!raw?.done : checked.length === checklist.length;
+            const partial = !done && checked.length > 0;
+            const label = done ? '수행 완료' : partial ? '부분 수행' : '미수행';
+            let progress = label;
+            if (legacy && done) progress = '기존 도장';
+            else if (checklist.length) progress += ' ' + checked.length + '/' + checklist.length;
+            return { checklist, checked, done, partial, progress, legacy, legacyItems };
+        }
 
         // 기기의 로컬 자정(밤 12시) 기준으로 날짜를 계산합니다. toISOString()은 UTC 기준이라
         // 한국 시간 자정~오전 9시 사이에는 전날 날짜로 잘못 계산되는 문제가 있었습니다.
@@ -235,9 +253,9 @@
                         <li><strong>학생에게 우리 반 주소 보내기</strong><br />
                             ‘학급 공유 링크’에서 ‘학급 공통 접속 링크 복사하기’를 눌러 학생들에게 보내요. 동료 선생님께 앱을 소개할 때는 같은 메뉴에서 ‘선생님용 소개 링크 복사’를 눌러요.</li>
                         <li><strong>학생이 도장 찍기</strong><br />
-                            학생은 우리 반 링크에서 자기 번호를 선택하고 처음 한 번 비밀번호를 정해요. 맡은 일을 마치면 자신의 도장판에서 수행한 항목을 확인하고 완료 도장을 찍어요.</li>
+                            학생은 우리 반 링크에서 자기 번호를 선택하고 처음 한 번 비밀번호를 정해요. 맡은 일을 마치면 자신의 도장판에서 마친 항목만 체크해 저장해요. 모든 항목을 마치면 완료 도장을 찍을 수 있어요.</li>
                         <li><strong>수행 기록 확인하기</strong><br />
-                            교사 관리 모드의 ‘오늘의 점검’에서 학생별 수행 여부를 확인해요. 한 주의 기록을 모아 보려면 ‘주간 점검표’를 열어요.</li>
+                            교사 관리 모드의 ‘오늘의 점검’에서 학생별 수행 개수를 확인해요. 학생 카드를 펼치면 항목별 기록을 확인하고 수정할 수 있어요. 한 주의 기록을 모아 보려면 ‘주간 점검표’를 열어요.</li>
                     </ol>
                 </details>
             );
@@ -421,12 +439,17 @@
                 setAlertModal({ show: true, message: msg });
             }
 
-            const handleCheckIn = (sId, targetStatus, targetDate = currentDate, checkedItems = null) => {
+            const handleCheckIn = (sId, targetStatus, targetDate = currentDate, checkedIndices = null) => {
+                const student = students.find(st => st.id === sId);
+                const { checklist } = getRecordEntry(records, targetDate, student, roles);
+                const selected = checkedIndices ?? checklist.map((_, i) => i);
+                const keep = targetStatus && (!checklist.length || selected.length > 0);
+                const complete = keep && selected.length === checklist.length;
                 setRecords(prev => {
-                    const dateRecords = prev[targetDate] ? { ...prev[targetDate] } : {};
-                    if (targetStatus) {
-                        // 학생이 스스로 도장을 찍을 때만 어떤 세부 항목을 했는지 함께 저장합니다.
-                        dateRecords[sId] = checkedItems ? { done: true, checkedItems } : true;
+                    const dateRecords = { ...prev[targetDate] };
+                    if (keep) {
+                        dateRecords[sId] = { done: complete, checklist, checkedIndices: selected,
+                            checkedItems: selected.map(i => checklist[i]) };
                     } else {
                         delete dateRecords[sId];
                     }
@@ -436,7 +459,9 @@
                     };
                 });
 
-                if (targetStatus) {
+                if (keep && !complete) {
+                    showToast('부분 수행 ' + selected.length + '/' + checklist.length + ' 저장됨');
+                } else if (complete) {
                     if (targetDate === currentDate) {
                         showToast('🎉 오늘의 1인 1역을 훌륭히 완수했습니다!');
                         if (typeof confetti === 'function') {
@@ -716,7 +741,7 @@
                         />
                     ) : (
                         loggedInStudentId === null ? (
-                            <StudentLoginGate 
+                            <StudentLoginGate roles={roles}
                                 students={students}
                                 studentPins={studentPins}
                                 setStudentPins={setStudentPins}
@@ -751,7 +776,7 @@
             );
         }
 
-        function StudentLoginGate({ students, studentPins, setStudentPins, setLoggedInStudentId, records, currentDate, showToast, showAlert }) {
+        function StudentLoginGate({ roles, students, studentPins, setStudentPins, setLoggedInStudentId, records, currentDate, showToast, showAlert }) {
             const [selectedStForAuth, setSelectedStForAuth] = React.useState(null);
             const [pinInput, setPinInput] = React.useState('');
 
@@ -807,7 +832,7 @@
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                             {students.map((st) => {
                                 const hasPin = !!studentPins[st.id];
-                                const isDoneToday = !!(records[currentDate] && records[currentDate][st.id]);
+                                const entry = getRecordEntry(records, currentDate, st, roles);
 
                                 return (
                                     <button
@@ -821,13 +846,13 @@
                                         <span className="font-black text-sm text-slate-800">{st.number}번 학생</span>
 
                                         <div className="mt-2 flex items-center space-x-1">
-                                            {isDoneToday ? (
+                                            {entry.done ? (
                                                 <span className="text-[10px] bg-emerald-500 text-white font-bold px-2 py-0.5 rounded-full">
                                                     도장 찍음 💮
                                                 </span>
                                             ) : (
                                                 <span className="text-[10px] bg-slate-200 text-slate-500 font-bold px-2 py-0.5 rounded-full">
-                                                    미수행
+                                                    {entry.partial ? entry.progress : '미수행'}
                                                 </span>
                                             )}
                                         </div>
@@ -893,7 +918,7 @@
         }
 
         function StudentDashboard({ studentId, setLoggedInStudentId, students, roles, records, currentDate, handleCheckIn, studentPins, setStudentPins, showToast }) {
-            const [checklistStatus, setChecklistStatus] = React.useState({});
+            const [draft, setDraft] = React.useState(null);
             const [showChangePinModal, setShowChangePinModal] = React.useState(false);
             const [showWeeklyModal, setShowWeeklyModal] = React.useState(false);
             const [newPinInput, setNewPinInput] = React.useState('');
@@ -901,44 +926,19 @@
             const currentStudent = students.find(s => s.id === studentId) || students[0];
             const currentRole = getCombinedRole(currentStudent, roles);
 
-            const todayEntry = getRecordEntry(records, currentDate, currentStudent?.id);
+            const todayEntry = getRecordEntry(records, currentDate, currentStudent, roles);
             const isCheckedToday = todayEntry.done;
-
-            // 그날 이미 도장을 찍었다면, 그때 체크했던 세부 항목을 다시 보여줍니다.
-            React.useEffect(() => {
-                if (todayEntry.checkedItems) {
-                    const initial = {};
-                    currentRole.checklist.forEach((item, idx) => {
-                        if (todayEntry.checkedItems.includes(item)) initial[idx] = true;
-                    });
-                    setChecklistStatus(initial);
-                } else {
-                    setChecklistStatus({});
-                }
-            }, [currentDate, currentStudent?.id]);
-
-            const getMonthlyStampCount = (sId) => {
-                let count = 0;
-                Object.keys(records).forEach(d => {
-                    if (getRecordEntry(records, d, sId).done) count++;
-                });
-                return count;
-            };
-
-            const toggleChecklistItem = (idx) => {
-                setChecklistStatus(prev => ({
-                    ...prev,
-                    [idx]: !prev[idx]
-                }));
-            };
-
+            const draftKey = JSON.stringify([currentDate, studentId, todayEntry.checklist, todayEntry.checked, todayEntry.done]);
+            const selected = draft?.key === draftKey ? draft.indices : todayEntry.checked;
+            const modified = selected.join() !== todayEntry.checked.join();
+            const cancelStamp = isCheckedToday && !modified;
+            const getMonthlyStampCount = () => Object.keys(records).filter(date =>
+                date.slice(0, 7) === currentDate.slice(0, 7) && getRecordEntry(records, date, currentStudent, roles).done).length;
+            const toggleChecklistItem = idx => setDraft({ key: draftKey, indices: selected.includes(idx)
+                ? selected.filter(i => i !== idx) : [...selected, idx].sort((a, b) => a - b) });
             const handleStamp = () => {
-                if (isCheckedToday) {
-                    handleCheckIn(currentStudent.id, false);
-                    return;
-                }
-                const checkedItems = currentRole.checklist.filter((_, idx) => !!checklistStatus[idx]);
-                handleCheckIn(currentStudent.id, true, currentDate, checkedItems);
+                handleCheckIn(currentStudent.id, !cancelStamp, currentDate, selected);
+                setDraft(null);
             };
 
             const handleChangePin = () => {
@@ -959,7 +959,7 @@
                             <Avatar emoji={currentStudent.avatar} className="text-3xl" />
                             <div>
                                 <h3 className="font-black text-slate-800 text-sm">{currentStudent.number}번 학생 전용 화면</h3>
-                                <p className="text-[11px] text-emerald-600 font-bold">이번달 모은 도장: {getMonthlyStampCount(currentStudent.id)}개 💮</p>
+                                <p className="text-[11px] text-emerald-600 font-bold">이번달 모은 도장: {getMonthlyStampCount()}개 💮</p>
                             </div>
                         </div>
 
@@ -1057,7 +1057,7 @@
                                         : 'bg-slate-100 text-slate-500'
                                     }`}>
                                         <i className={`fa-solid ${isCheckedToday ? 'fa-circle-check text-emerald-500' : 'fa-clock'}`}></i>
-                                        <span>{isCheckedToday ? '오늘 수행 완료!' : '수행 전'}</span>
+                                        <span>{todayEntry.progress}</span>
                                     </div>
                                 </div>
 
@@ -1072,7 +1072,8 @@
                                     </h4>
                                     <div className="grid grid-cols-5 gap-2 text-center">
                                         {getWeekDays(currentDate).map((wDay) => {
-                                            const done = !!(records[wDay.dateStr] && records[wDay.dateStr][currentStudent.id]);
+                                            const day = getRecordEntry(records, wDay.dateStr, currentStudent, roles);
+                                            const done = day.done;
                                             const isToday = wDay.dateStr === currentDate;
                                             return (
                                                 <div 
@@ -1088,7 +1089,7 @@
                                                     <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
                                                         done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-400'
                                                     }`}>
-                                                        {done ? '완료' : '미수행'}
+                                                        {day.progress}
                                                     </span>
                                                 </div>
                                             );
@@ -1100,14 +1101,14 @@
                                     <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
                                         수행 지침 체크리스트
                                     </h4>
-                                    {currentRole.checklist && currentRole.checklist.length > 0 ? (
-                                        currentRole.checklist.map((item, idx) => {
-                                            const isDone = !!checklistStatus[idx];
+                                    {todayEntry.checklist.length > 0 ? (
+                                        todayEntry.checklist.map((item, idx) => {
+                                            const isDone = selected.includes(idx);
                                             return (
-                                                <div 
+                                                <button type="button" aria-pressed={isDone}
                                                     key={idx}
                                                     onClick={() => toggleChecklistItem(idx)}
-                                                    className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center space-x-3 ${
+                                                    className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center space-x-3 ${
                                                         isDone 
                                                         ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900' 
                                                         : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
@@ -1121,7 +1122,7 @@
                                                     <span className={`text-xs font-bold ${isDone ? 'line-through text-emerald-700' : ''}`}>
                                                         {item}
                                                     </span>
-                                                </div>
+                                                </button>
                                             );
                                         })
                                     ) : (
@@ -1133,6 +1134,8 @@
                             <div className="pt-2">
                                 <button
                                     onClick={handleStamp}
+                                    disabled={todayEntry.checklist.length > 0 && !modified && !isCheckedToday}
+                                    style={{ opacity: todayEntry.checklist.length && !modified && !isCheckedToday ? 0.55 : 1 }}
                                     className={`w-full py-4 rounded-2xl font-black text-sm transition-all shadow-md flex items-center justify-center space-x-2 ${
                                         isCheckedToday 
                                         ? 'bg-slate-200 hover:bg-slate-300 text-slate-700' 
@@ -1140,7 +1143,7 @@
                                     }`}
                                 >
                                     <i className={`fa-solid ${isCheckedToday ? 'fa-rotate-left' : 'fa-stamp'} text-lg`}></i>
-                                    <span>{isCheckedToday ? '오늘 수행 완료 취소하기' : '오늘의 1인 1역 완료 도장 찍기! 💮'}</span>
+                                    <span>{cancelStamp ? '오늘 수행 완료 취소하기' : selected.length === todayEntry.checklist.length ? '수행 완료 도장 찍기 💮' : '수행 항목 저장 (' + selected.length + '/' + todayEntry.checklist.length + ')'}</span>
                                 </button>
                             </div>
                         </div>
@@ -1154,7 +1157,8 @@
 
                                 <div className="grid grid-cols-2 gap-2 max-h-[340px] overflow-y-auto pr-1 scrollbar-thin">
                                     {students.map((st) => {
-                                        const isDone = !!(records[currentDate] && records[currentDate][st.id]);
+                                        const entry = getRecordEntry(records, currentDate, st, roles);
+                                        const isDone = entry.done;
                                         return (
                                             <div 
                                                 key={st.id}
@@ -1171,7 +1175,7 @@
                                                 <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
                                                     isDone ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'
                                                 }`}>
-                                                    {isDone ? '완료' : '미수행'}
+                                                    {entry.progress}
                                                 </span>
                                             </div>
                                         );
@@ -1254,7 +1258,7 @@
                                                 {studentRoles.length > 0 ? studentRoles.map(r => r.title).join(', ') : <span className="text-slate-300 italic">미배정</span>}
                                             </td>
                                             {weekDays.map(w => {
-                                                const entry = getRecordEntry(records, w.dateStr, st.id);
+                                                const entry = getRecordEntry(records, w.dateStr, st, roles);
                                                 const isDone = entry.done;
                                                 if (isDone) weekDoneCount++;
                                                 const isToday = w.dateStr === currentDate;
@@ -1263,14 +1267,14 @@
                                                     <td key={w.dateStr} className={`p-2 ${isToday ? 'bg-amber-50/50' : ''}`}>
                                                         <button
                                                             onClick={() => handleCheckIn(st.id, !isDone, w.dateStr)}
-                                                            title={entry.checkedItems && entry.checkedItems.length > 0 ? '수행한 항목: ' + entry.checkedItems.join(', ') : undefined}
+                                                            title={entry.progress}
                                                             className={`w-9 h-9 rounded-xl font-black text-sm transition-all flex items-center justify-center mx-auto ${
                                                                 isDone
                                                                 ? 'bg-emerald-500 text-white shadow-xs hover:bg-emerald-600'
                                                                 : 'bg-slate-100 text-slate-300 hover:bg-slate-200 hover:text-slate-500'
                                                             }`}
                                                         >
-                                                            {isDone ? '💮' : '-'}
+                                                            {isDone ? '💮' : entry.partial ? entry.checked.length + '/' + entry.checklist.length : '-'}
                                                         </button>
                                                     </td>
                                                 );
@@ -1298,7 +1302,6 @@
             const [activeTab, setActiveTab] = React.useState('status'); // 'status' | 'weekly' | 'manage_students' | 'manage_roles' | 'share' | 'settings'
 
             const [editingRole, setEditingRole] = React.useState(null); // { id, title, desc, checklistText }
-            const [detailStudentId, setDetailStudentId] = React.useState(null);
             const [newRoleTitle, setNewRoleTitle] = React.useState('');
             const [newRoleDesc, setNewRoleDesc] = React.useState('');
             const [newRoleChecklist, setNewRoleChecklist] = React.useState('');
@@ -1505,8 +1508,8 @@
                         <div className="space-y-6">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-amber-50 p-4 rounded-2xl border border-amber-100 gap-3">
                                 <div>
-                                    <h3 className="font-bold text-amber-900 text-xs sm:text-sm">직권 완료 체크 및 일자별 조망</h3>
-                                    <p className="text-[11px] text-amber-700">학생 대신 수행 여부를 변경할 수 있습니다.</p>
+                                    <h3 className="font-bold text-amber-900 text-xs sm:text-sm">학생별 수행 항목</h3>
+                                    <p className="text-[11px] text-amber-700">학생 카드를 펼쳐 완료한 일과 남은 일을 확인하세요. 체크를 바꾸면 바로 저장돼요.</p>
                                 </div>
                                 <div>
                                     <input 
@@ -1521,75 +1524,36 @@
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                                 {students.map((st) => {
                                     const studentRoles = roles.filter(role => (st.roleIds || []).includes(role.id));
-                                    const entry = getRecordEntry(records, currentDate, st.id);
-                                    const isDone = entry.done;
+                                    const entry = getRecordEntry(records, currentDate, st, roles);
                                     return (
-                                        <div key={st.id} className="p-4 rounded-2xl border border-slate-100 bg-slate-50 flex items-center justify-between">
-                                            <div className="flex items-center space-x-3">
-                                                <Avatar emoji={st.avatar} className="text-2xl" />
-                                                <div>
-                                                    <span className="font-bold text-slate-800 text-xs block">{st.number}번 학생</span>
-                                                    <span className="text-[11px] text-emerald-600 font-medium">{studentRoles.length > 0 ? studentRoles.map(r => r.title).join(', ') : '미배정'}</span>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center space-x-1.5">
-                                                {isDone && entry.checkedItems && (
-                                                    <button
-                                                        onClick={() => setDetailStudentId(st.id)}
-                                                        className="px-2 py-1.5 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 text-xs emoji-font"
-                                                        title="수행한 세부 항목 보기"
-                                                    >
-                                                        ℹ️
+                                        <details key={currentDate + ':' + st.id} className="self-start rounded-2xl border border-slate-200 bg-white p-3">
+                                            <summary className="cursor-pointer text-sm font-bold">
+                                                {st.number}번 학생 · <span className={entry.done ? 'text-emerald-700' : entry.partial ? 'text-amber-700' : 'text-slate-500'}>{entry.progress}</span>
+                                                <span className="block mt-1 text-xs font-normal text-slate-500">{studentRoles.map(role => role.title).join(', ') || '미배정'} · 항목 보기</span>
+                                            </summary>
+                                            <div className="mt-3 space-y-2 border-t pt-2 text-sm">
+                                                {entry.legacy ? (
+                                                    <p>{entry.legacyItems?.length ? '기록된 수행 항목: ' + entry.legacyItems.join(', ') : '세부 항목 기록이 없는 기존 도장입니다.'}</p>
+                                                ) : entry.checklist.map((item, i) => (
+                                                    <label key={i} className="flex items-start gap-2 py-1">
+                                                        <input type="checkbox" checked={entry.checked.includes(i)}
+                                                            onChange={e => handleCheckIn(st.id, true, currentDate, e.target.checked
+                                                                ? [...entry.checked, i].sort((a,b) => a-b) : entry.checked.filter(index => index !== i))} />
+                                                        <span>{item}</span>
+                                                    </label>
+                                                ))}
+                                                {(entry.legacy || !entry.checklist.length) && (
+                                                    <button className="rounded-lg border px-3 py-2" onClick={() => handleCheckIn(st.id, !entry.done)}>
+                                                        {entry.done ? '수행 완료 취소' : '수행 완료로 표시'}
                                                     </button>
                                                 )}
-                                                <button
-                                                    onClick={() => handleCheckIn(st.id, !isDone)}
-                                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                                                        isDone
-                                                        ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-                                                        : 'bg-white border border-slate-200 text-slate-400 hover:text-emerald-600'
-                                                    }`}
-                                                >
-                                                    {isDone ? '수행 완료 ✓' : '미수행'}
-                                                </button>
                                             </div>
-                                        </div>
+                                        </details>
                                     );
                                 })}
                             </div>
 
-                            {detailStudentId !== null && (() => {
-                                const st = students.find(s => s.id === detailStudentId);
-                                if (!st) return null;
-                                const combined = getCombinedRole(st, roles);
-                                const entry = getRecordEntry(records, currentDate, detailStudentId);
-                                return (
-                                    <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                                        <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100">
-                                            <div className="flex items-center justify-between mb-1">
-                                                <h3 className="font-bold text-slate-800 text-sm">{st.number}번 학생의 {currentDate} 수행 내역</h3>
-                                                <button onClick={() => setDetailStudentId(null)} className="text-slate-500 hover:text-slate-800" aria-label="닫기">✕</button>
-                                            </div>
-                                            <p className="text-[11px] text-slate-400 mb-3">{combined.title}</p>
-                                            {combined.checklist.length === 0 ? (
-                                                <p className="text-xs text-slate-400 italic">등록된 세부 지침이 없습니다.</p>
-                                            ) : (
-                                                <ul className="space-y-1.5">
-                                                    {combined.checklist.map((item, idx) => {
-                                                        const checked = entry.checkedItems && entry.checkedItems.includes(item);
-                                                        return (
-                                                            <li key={idx} className={`text-xs flex items-center space-x-2 ${checked ? 'text-emerald-700 font-bold' : 'text-slate-400'}`}>
-                                                                <span>{checked ? '✅' : '⬜'}</span>
-                                                                <span>{item}</span>
-                                                            </li>
-                                                        );
-                                                    })}
-                                                </ul>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
+
                         </div>
                     )}
 
