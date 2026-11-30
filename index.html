@@ -509,7 +509,7 @@
                     <header className="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border border-slate-100 flex items-center justify-between mb-6">
                         <div className="flex items-center space-x-3 cursor-pointer" onClick={handleLogoClick}>
                             <div className="w-12 h-12 bg-emerald-500 text-white rounded-2xl flex items-center justify-center font-black text-xl shadow-md shadow-emerald-200">
-                                1/1
+                                <span aria-hidden="true">💮</span>
                             </div>
                             <div>
                                 <h1 className="text-base sm:text-lg font-black text-slate-800 flex items-center gap-2">
@@ -577,9 +577,9 @@
                                 <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-3 text-xl">
                                     <i className="fa-solid fa-circle-check"></i>
                                 </div>
-                                <h3 className="text-sm font-bold text-slate-800 mb-2">새 학급이 만들어졌습니다!</h3>
+                                <h3 className="text-sm font-bold text-slate-800 mb-2">우리 반 도장판이 만들어졌어요!</h3>
                                 <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-                                    아래 주소가 이 학급 전용 링크입니다. <b>꼭 즐겨찾기하거나 저장해두세요.</b> 이 링크를 잃어버리면 다시 접속할 방법이 없습니다.
+                                    우리 반 전용 주소예요. <b>교사 관리 모드 → 학급 공유 링크</b>에서 다시 복사할 수 있어요.
                                 </p>
                                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-600 break-all mb-4">
                                     {window.location.href}
@@ -1843,7 +1843,7 @@
                             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-center justify-between">
                                 <div>
                                     <h4 className="font-bold text-slate-800 text-xs">상단 [교사 관리 모드] 버튼 숨기기</h4>
-                                    <p className="text-[11px] text-slate-500">숨김 시 우측 상단 버튼이 없어지며, 왼쪽 상단 '1/1' 로고를 5번 연속 클릭해야 암호창이 뜹니다.</p>
+                                    <p className="text-[11px] text-slate-500">숨김 시 우측 상단 버튼이 없어지며, 왼쪽 상단 💮 도장 아이콘를 5번 연속 클릭해야 암호창이 뜹니다.</p>
                                 </div>
                                 <input 
                                     type="checkbox" 
