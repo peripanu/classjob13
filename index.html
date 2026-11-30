@@ -132,7 +132,14 @@
             let progress = label;
             if (legacy && done) progress = '기존 도장';
             else if (checklist.length) progress += ' ' + checked.length + '/' + checklist.length;
-            return { checklist, checked, done, partial, progress, legacy, legacyItems };
+            const stamps = done ? 1 : partial ? 0.5 : 0;
+            return { checklist, checked, done, partial, progress, stamps, legacy, legacyItems };
+        }
+
+        function progressColors(entry) {
+            if (entry.done) return 'bg-emerald-100 text-emerald-800';
+            if (entry.partial) return 'bg-orange-100 text-orange-800';
+            return 'bg-slate-100 text-slate-600';
         }
 
         // 기기의 로컬 자정(밤 12시) 기준으로 날짜를 계산합니다. toISOString()은 UTC 기준이라
@@ -255,7 +262,7 @@
                         <li><strong>학생이 도장 찍기</strong><br />
                             학생은 우리 반 링크에서 자기 번호를 선택하고 처음 한 번 비밀번호를 정해요. 맡은 일을 마치면 자신의 도장판에서 마친 항목만 체크해 저장해요. 모든 항목을 마치면 완료 도장을 찍을 수 있어요.</li>
                         <li><strong>수행 기록 확인하기</strong><br />
-                            교사 관리 모드의 ‘오늘의 점검’에서 학생별 수행 개수를 확인해요. 학생 카드를 펼치면 항목별 기록을 확인하고 수정할 수 있어요. 한 주의 기록을 모아 보려면 ‘주간 점검표’를 열어요.</li>
+                            교사 관리 모드의 ‘오늘의 점검’에서 학생별 수행 개수를 확인해요. 학생 카드를 펼치면 항목별 기록을 확인하고 수정할 수 있어요. 주간 점검표와 월간 도장 합계에는 완료 1개, 부분 수행 0.5개, 미수행 0개로 반영돼요.</li>
                     </ol>
                 </details>
             );
@@ -846,15 +853,9 @@
                                         <span className="font-black text-sm text-slate-800">{st.number}번 학생</span>
 
                                         <div className="mt-2 flex items-center space-x-1">
-                                            {entry.done ? (
-                                                <span className="text-[10px] bg-emerald-500 text-white font-bold px-2 py-0.5 rounded-full">
-                                                    도장 찍음 💮
-                                                </span>
-                                            ) : (
-                                                <span className="text-[10px] bg-slate-200 text-slate-500 font-bold px-2 py-0.5 rounded-full">
-                                                    {entry.partial ? entry.progress : '미수행'}
-                                                </span>
-                                            )}
+                                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${progressColors(entry)}`}>
+                                                {entry.done ? '도장 찍음 💮' : entry.partial ? entry.progress : '미수행'}
+                                            </span>
                                         </div>
 
                                         <div className="absolute top-2 right-2 text-[10px]">
@@ -932,8 +933,9 @@
             const selected = draft?.key === draftKey ? draft.indices : todayEntry.checked;
             const modified = selected.join() !== todayEntry.checked.join();
             const cancelStamp = isCheckedToday && !modified;
-            const getMonthlyStampCount = () => Object.keys(records).filter(date =>
-                date.slice(0, 7) === currentDate.slice(0, 7) && getRecordEntry(records, date, currentStudent, roles).done).length;
+            const getMonthlyStampCount = () => Object.keys(records)
+                .filter(date => date.slice(0, 7) === currentDate.slice(0, 7))
+                .reduce((total, date) => total + getRecordEntry(records, date, currentStudent, roles).stamps, 0);
             const toggleChecklistItem = idx => setDraft({ key: draftKey, indices: selected.includes(idx)
                 ? selected.filter(i => i !== idx) : [...selected, idx].sort((a, b) => a - b) });
             const handleStamp = () => {
@@ -1052,9 +1054,7 @@
                                     </div>
 
                                     <div className={`px-3 py-1.5 rounded-2xl font-bold text-xs flex items-center space-x-1.5 ${
-                                        isCheckedToday 
-                                        ? 'bg-emerald-100 text-emerald-700' 
-                                        : 'bg-slate-100 text-slate-500'
+                                        progressColors(todayEntry)
                                     }`}>
                                         <i className={`fa-solid ${isCheckedToday ? 'fa-circle-check text-emerald-500' : 'fa-clock'}`}></i>
                                         <span>{todayEntry.progress}</span>
@@ -1085,9 +1085,9 @@
                                                     }`}
                                                 >
                                                     <span className="text-[10px] font-bold text-slate-400">{wDay.dayName} ({wDay.monthDay})</span>
-                                                    <span className="text-xl my-1">{done ? '💮' : '⚪'}</span>
+                                                    <span className="text-xl my-1">{done ? '💮' : day.partial ? '🟠' : '⚪'}</span>
                                                     <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                                                        done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-400'
+                                                        progressColors(day)
                                                     }`}>
                                                         {day.progress}
                                                     </span>
@@ -1173,7 +1173,7 @@
                                                     <span className="font-bold">{st.number}번</span>
                                                 </div>
                                                 <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                                                    isDone ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'
+                                                    progressColors(entry)
                                                 }`}>
                                                     {entry.progress}
                                                 </span>
@@ -1203,7 +1203,7 @@
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-100 gap-3">
                         <div>
                             <h3 className="font-bold text-slate-800 text-xs sm:text-sm">주간 1인 1역 수행 출석표 (월~금)</h3>
-                            <p className="text-[11px] text-slate-500">날짜별 버튼을 클릭하여 즉시 수행 여부를 체크할 수 있습니다.</p>
+                            <p className="text-[11px] text-slate-500">완료는 1개, 부분 수행은 0.5개, 미수행은 0개로 합산해요. 날짜를 누르면 전체 완료하거나 취소할 수 있어요.</p>
                         </div>
                         <div className="flex items-center space-x-2">
                             <button
@@ -1260,7 +1260,7 @@
                                             {weekDays.map(w => {
                                                 const entry = getRecordEntry(records, w.dateStr, st, roles);
                                                 const isDone = entry.done;
-                                                if (isDone) weekDoneCount++;
+                                                weekDoneCount += entry.stamps;
                                                 const isToday = w.dateStr === currentDate;
 
                                                 return (
@@ -1269,9 +1269,7 @@
                                                             onClick={() => handleCheckIn(st.id, !isDone, w.dateStr)}
                                                             title={entry.progress}
                                                             className={`w-9 h-9 rounded-xl font-black text-sm transition-all flex items-center justify-center mx-auto ${
-                                                                isDone
-                                                                ? 'bg-emerald-500 text-white shadow-xs hover:bg-emerald-600'
-                                                                : 'bg-slate-100 text-slate-300 hover:bg-slate-200 hover:text-slate-500'
+                                                                progressColors(entry)
                                                             }`}
                                                         >
                                                             {isDone ? '💮' : entry.partial ? entry.checked.length + '/' + entry.checklist.length : '-'}
@@ -1528,7 +1526,7 @@
                                     return (
                                         <details key={currentDate + ':' + st.id} className="self-start rounded-2xl border border-slate-200 bg-white p-3">
                                             <summary className="cursor-pointer text-sm font-bold">
-                                                {st.number}번 학생 · <span className={entry.done ? 'text-emerald-700' : entry.partial ? 'text-amber-700' : 'text-slate-500'}>{entry.progress}</span>
+                                                {st.number}번 학생 · <span className={`inline-block rounded-full px-2 py-0.5 ${progressColors(entry)}`}>{entry.progress}</span>
                                                 <span className="block mt-1 text-xs font-normal text-slate-500">{studentRoles.map(role => role.title).join(', ') || '미배정'} · 항목 보기</span>
                                             </summary>
                                             <div className="mt-3 space-y-2 border-t pt-2 text-sm">
